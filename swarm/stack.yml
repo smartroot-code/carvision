@@ -1,0 +1,75 @@
+# Docker Swarm — réplicas iniciais conforme a proposta (dimensionar após testes de carga).
+version: "3.9"
+networks:
+  edge: { driver: overlay }
+  app:  { driver: overlay, internal: true }
+  data: { driver: overlay, internal: true }
+secrets:
+  db_password: { external: true }
+  shared_secret: { external: true }
+volumes: { pgdata: {}, miniodata: {}, rabbitdata: {} }
+
+services:
+  traefik:
+    image: traefik:v3.1
+    command: ["--providers.swarm=true", "--providers.swarm.exposedbydefault=false", "--entrypoints.websecure.address=:443", "--certificatesresolvers.le.acme.tlschallenge=true"]
+    ports: ["443:443"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [edge]
+    deploy: { replicas: 2, placement: { constraints: ["node.role==manager"] } }
+  laravel-web:
+    image: registry.example.com/carvision/laravel:latest
+    networks: [edge, app, data]
+    deploy:
+      replicas: 2
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.cv.rule=Host(`carvision.example.com`)
+        - traefik.http.routers.cv.tls.certresolver=le
+        - traefik.http.services.cv.loadbalancer.server.port=8000
+  laravel-queue:
+    image: registry.example.com/carvision/laravel:latest
+    command: php artisan queue:work redis --queue=orchestration,acquisition,preparation,reporting
+    networks: [app, data]
+    deploy: { replicas: 2 }
+  laravel-scheduler:
+    image: registry.example.com/carvision/laravel:latest
+    command: php artisan schedule:work
+    networks: [app, data]
+    deploy: { replicas: 1 }
+  ai-engine-api:
+    image: registry.example.com/carvision/ai-engine-api:latest
+    networks: [app, data]
+    deploy: { replicas: 2 }
+  ai-engine-worker:
+    image: registry.example.com/carvision/ai-engine-worker:latest
+    networks: [app, data]
+    deploy:
+      replicas: 12
+      # nós GPU: placement.constraints: ["node.labels.gpu==true"]
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment: { POSTGRES_DB: carvision, POSTGRES_USER: carvision, POSTGRES_PASSWORD_FILE: /run/secrets/db_password }
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    deploy: { replicas: 1 }
+  redis:
+    image: redis:7-alpine
+    networks: [data]
+    deploy: { replicas: 1 }
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    networks: [data]
+    deploy: { replicas: 1 }
+  minio:
+    image: minio/minio
+    command: server /data
+    volumes: [miniodata:/data]
+    networks: [data]
+    deploy: { replicas: 1 }
+  geoserver:
+    image: kartoza/geoserver:2.25.2
+    networks: [app, data]
+    deploy: { replicas: 1 }

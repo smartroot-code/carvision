@@ -1,0 +1,11 @@
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+celery==5.4.*
+httpx==0.27.*
+pydantic==2.*
+# Pipeline científico (fase 2/3) — habilitar conforme evolução:
+# rasterio
+# gdal
+# torch
+# shapely
+redis
